@@ -33,6 +33,17 @@ def test_mock_greeting_extracts_nothing(monkeypatch):
     assert extract_memories("你好", "你好！") == []
 
 
+def test_api_extracts_markdown_json_array(monkeypatch):
+    monkeypatch.setattr(config, "LLM_MODE", "api")
+    monkeypatch.setattr(
+        "app.extractor.llm.chat",
+        lambda messages: '模型回复：```json\n[{"text":"用户喜欢游泳","importance": 7.8}]\n```',
+    )
+    assert extract_memories("我喜欢游泳", "好的") == [
+        {"text": "用户喜欢游泳", "importance": 7}
+    ]
+
+
 def test_chat_records_episode_and_memory(tmp_path, monkeypatch):
     store = MemoryStore(tmp_path, collection=FakeCollection())
     monkeypatch.setattr(main, "_store", store)

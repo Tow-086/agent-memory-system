@@ -1,8 +1,11 @@
 """从对话中抽取适合长期保存的用户事实。"""
 import json
+import logging
 import re
 
 from app import config, llm
+
+logger = logging.getLogger(__name__)
 
 
 def _mock_extract(user_message: str) -> list[dict]:
@@ -34,8 +37,12 @@ def extract_memories(user_message: str, assistant_reply: str) -> list[dict]:
         "没有事实就输出 []，不要输出任何其他文字。\n"
         f"用户：{user_message}\n助手：{assistant_reply}"
     )
+    raw_result = llm.chat([{"role": "user", "content": prompt}])
     try:
-        result = json.loads(llm.chat([{"role": "user", "content": prompt}]))
+        match = re.search(r"\[[\s\S]*\]", raw_result)
+        if match is None:
+            raise ValueError("未找到 JSON 数组")
+        result = json.loads(match.group(0))
         if not isinstance(result, list):
             return []
         memories = []
@@ -43,9 +50,11 @@ def extract_memories(user_message: str, assistant_reply: str) -> list[dict]:
             if not isinstance(item, dict) or not isinstance(item.get("text"), str):
                 continue
             importance = item.get("importance", 5)
-            if isinstance(importance, bool) or not isinstance(importance, int):
+            if isinstance(importance, bool) or not isinstance(importance, (int, float)):
                 continue
+            importance = int(importance)
             memories.append({"text": item["text"], "importance": max(1, min(10, importance))})
         return memories
     except (ValueError, TypeError, KeyError):
+        logger.warning("模型记忆抽取结果解析失败，原始返回前 200 字：%s", raw_result[:200])
         return []
