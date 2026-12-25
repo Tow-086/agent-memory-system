@@ -2,10 +2,13 @@
 
 FastAPI 的 @app.post("/chat") 就对应 Spring 的 @PostMapping("/chat")。
 """
+import uuid
+
 from fastapi import FastAPI
 from pydantic import BaseModel
 
 from app import config, llm
+from app.extractor import extract_memories
 from app.memory_store import MemoryStore, seed_if_empty
 
 app = FastAPI(title="分层记忆与提示词安全防护系统")
@@ -35,7 +38,17 @@ def health():
 def chat(req: ChatRequest):
     # 第一步先直连大模型；下一步会在这里加入：注入检测 → 记忆检索 → 提示词组装
     reply = llm.chat([{"role": "user", "content": req.message}])
-    return {"reply": reply}
+    store = get_store()
+    store.add_episode(req.message, reply)
+    extracted = extract_memories(req.message, reply)
+    for memory in extracted:
+        store.add_memory(str(uuid.uuid4()), memory["text"], memory["importance"], "extracted")
+    return {"reply": reply, "extracted_memories": [memory["text"] for memory in extracted]}
+
+
+@app.get("/memories")
+def list_memories(status: str | None = None):
+    return get_store().list_memories(status)
 
 
 @app.get("/memories/search")

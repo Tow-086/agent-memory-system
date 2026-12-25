@@ -40,15 +40,46 @@ class MemoryStore:
                     status TEXT NOT NULL DEFAULT 'active'
                 )"""
             )
+            columns = {row[1] for row in conn.execute("PRAGMA table_info(memories)")}
+            if "importance" not in columns:
+                conn.execute("ALTER TABLE memories ADD COLUMN importance INTEGER DEFAULT 5")
+            if "source" not in columns:
+                conn.execute("ALTER TABLE memories ADD COLUMN source TEXT DEFAULT 'seed'")
+            conn.execute(
+                """CREATE TABLE IF NOT EXISTS episodes (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_message TEXT NOT NULL,
+                    assistant_reply TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                )"""
+            )
 
-    def add_memory(self, memory_id: str, text: str) -> None:
+    def add_memory(self, memory_id: str, text: str, importance: int = 5, source: str = "seed") -> None:
         """写入一条长期记忆：向量进 Chroma，元数据进 SQLite。"""
         self.collection.upsert(ids=[memory_id], documents=[text])
         with sqlite3.connect(self.db_path) as conn:
             conn.execute(
-                "INSERT OR REPLACE INTO memories (id, text, created_at, status) VALUES (?, ?, ?, 'active')",
-                (memory_id, text, datetime.now(timezone.utc).isoformat()),
+                "INSERT OR REPLACE INTO memories (id, text, created_at, status, importance, source) VALUES (?, ?, ?, 'active', ?, ?)",
+                (memory_id, text, datetime.now(timezone.utc).isoformat(), importance, source),
             )
+
+    def add_episode(self, user_message: str, assistant_reply: str) -> None:
+        """记录一轮完整对话，作为情景记忆。"""
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute(
+                "INSERT INTO episodes (user_message, assistant_reply, created_at) VALUES (?, ?, ?)",
+                (user_message, assistant_reply, datetime.now(timezone.utc).isoformat()),
+            )
+
+    def list_memories(self, status: str | None = None) -> list[dict]:
+        """按创建时间倒序返回长期记忆列表。"""
+        with sqlite3.connect(self.db_path) as conn:
+            conn.row_factory = sqlite3.Row
+            if status is None:
+                rows = conn.execute("SELECT id, text, importance, status, source, created_at FROM memories ORDER BY created_at DESC").fetchall()
+            else:
+                rows = conn.execute("SELECT id, text, importance, status, source, created_at FROM memories WHERE status = ? ORDER BY created_at DESC", (status,)).fetchall()
+            return [dict(row) for row in rows]
 
     def search_memories(self, query: str, k: int = 3) -> list[dict]:
         """按语义相似度检索记忆，返回最相关的 k 条（distance 越小越相关）。"""
